@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package telemetry.v1;
+
+option go_package = "iot-lab/api/grpc/v1;telemetrypb";
+
+import "google/protobuf/timestamp.proto";
+
+service TelemetryService {
+  rpc Ingest(IngestRequest) returns (IngestResponse);
+}
+
+message IngestRequest {
+  string packet_id = 1;
+  int64 device_id = 2;
+  optional double a = 3;
+  google.protobuf.Timestamp observed_at = 4;
+}
+
+message IngestResponse {
+  string packet_id = 1;
+}
