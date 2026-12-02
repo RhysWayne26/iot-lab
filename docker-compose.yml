@@ -1,0 +1,190 @@
+name: iot-lab
+
+x-app: &app
+  volumes:
+    - app-logs:/logs
+x-app-env: &app-env
+  LOG_DIR: /logs
+  MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+  RABBIT_URL: amqp://iot:iot@rabbitmq:5672/
+
+services:
+  controller:
+    <<: *app
+    build:
+      context: ../../Downloads/iot-lab
+      args:
+        SERVICE: controller
+    environment: *app-env
+    ports:
+      - "127.0.0.1:50051:50051"
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    restart: on-failure
+
+  rule-engine:
+    <<: *app
+    build:
+      context: ../../Downloads/iot-lab
+      args:
+        SERVICE: rule-engine
+    environment:
+      <<: *app-env
+      POSTGRES_DSN: postgres://iot:iot@postgres:5432/iot?sslmode=disable
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+
+  simulator:
+    <<: *app
+    profiles: [simulation]
+    build:
+      context: ../../Downloads/iot-lab
+      args:
+        SERVICE: simulator
+    environment:
+      LOG_DIR: /logs
+      GRPC_TARGET: controller:50051
+    command: ["-devices=100", "-rate=1"]
+    depends_on: [controller]
+
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  mongo-init:
+    image: mongo:8.0
+    depends_on:
+      mongo:
+        condition: service_healthy
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        mongosh 'mongodb://mongo:27017/?directConnection=true' --quiet --eval '
+          try { rs.status() } catch (e) {
+            if (e.codeName !== "NotYetInitialized") throw e;
+            rs.initiate({_id:"rs0", members:[{_id:0, host:"mongo:27017"}]});
+          }'
+        for i in {1..60}; do
+          if mongosh 'mongodb://mongo:27017/?directConnection=true' --quiet --eval 'quit(db.hello().isWritablePrimary ? 0 : 1)'; then
+            exit 0
+          fi
+          sleep 1
+        done
+        exit 1
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: iot
+      POSTGRES_PASSWORD: iot
+      POSTGRES_DB: iot
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/postgres/001-rules.sql:/docker-entrypoint-initdb.d/001-rules.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "psql -h 127.0.0.1 -U iot -d iot -Atqc 'SELECT id FROM rules LIMIT 1'"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: iot
+      RABBITMQ_DEFAULT_PASS: iot
+    ports:
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 8s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    profiles: [monitoring]
+    ports:
+      - "127.0.0.1:9091:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    profiles: [monitoring]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: iot-demo
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./deploy/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./deploy/grafana/dashboards/provider.yml:/etc/grafana/provisioning/dashboards/iot.yml:ro
+      - ./deploy/grafana/dashboards/iot.json:/var/lib/grafana/dashboards/iot.json:ro
+    depends_on: [prometheus]
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.5
+    profiles: [logging]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      node.store.allow_mmap: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - elastic-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.19.5
+    profiles: [logging]
+    environment:
+      LS_JAVA_OPTS: "-Xms384m -Xmx384m"
+      XPACK_MONITORING_ENABLED: "false"
+    volumes:
+      - app-logs:/logs:ro
+      - logstash-data:/usr/share/logstash/data
+      - ./deploy/logstash/iot.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.19.5
+    profiles: [logging]
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+    ports:
+      - "127.0.0.1:5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+volumes:
+  mongo-data:
+  postgres-data:
+  rabbit-data:
+  app-logs:
+  elastic-data:
+  logstash-data:
