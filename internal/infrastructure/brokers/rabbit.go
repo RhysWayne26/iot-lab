@@ -10,8 +10,6 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
-const queueName = "iot.readings"
-
 type RabbitClient struct {
 	conn    *amqp.Connection
 	channel *amqp.Channel
@@ -28,12 +26,15 @@ func NewRabbitClient(url string) (*RabbitClient, error) {
 		conn.Close()
 		return nil, err
 	}
-	_, err = ch.QueueDeclare(queueName, true, false, false, false, amqp.Table{"x-single-active-consumer": true})
-	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("declare readings queue: %w", err)
-	}
 	return &RabbitClient{conn: conn, channel: ch}, nil
+}
+
+func (c *RabbitClient) DeclareQueue(queue string) error {
+	_, err := c.channel.QueueDeclare(queue, true, false, false, false, amqp.Table{"x-single-active-consumer": true})
+	if err != nil {
+		return fmt.Errorf("declare queue %s: %w", queue, err)
+	}
+	return nil
 }
 
 func (c *RabbitClient) Close() error {
@@ -46,11 +47,11 @@ func (c *RabbitClient) EnableConfirms() error {
 }
 
 // Publish is called serially by the outbox dispatcher.
-func (c *RabbitClient) Publish(ctx context.Context, packetID string) error {
+func (c *RabbitClient) Publish(ctx context.Context, queue, packetID string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	confirmation, err := c.channel.PublishWithDeferredConfirmWithContext(ctx, "", queueName, true, false, amqp.Publishing{
+	confirmation, err := c.channel.PublishWithDeferredConfirmWithContext(ctx, "", queue, true, false, amqp.Publishing{
 		ContentType: "text/plain", DeliveryMode: amqp.Persistent, MessageId: packetID, Body: []byte(packetID),
 	})
 	if err != nil {
@@ -74,11 +75,11 @@ func (c *RabbitClient) Publish(ctx context.Context, packetID string) error {
 	return nil
 }
 
-func (c *RabbitClient) Consume(ctx context.Context, handle func(context.Context, string) error) error {
+func (c *RabbitClient) Consume(ctx context.Context, queue string, handle func(context.Context, string) error) error {
 	if err := c.channel.Qos(1, 0, false); err != nil {
 		return err
 	}
-	deliveries, err := c.channel.ConsumeWithContext(ctx, queueName, "", false, false, false, false, nil)
+	deliveries, err := c.channel.ConsumeWithContext(ctx, queue, "", false, false, false, false, nil)
 	if err != nil {
 		return err
 	}

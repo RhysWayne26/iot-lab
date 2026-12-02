@@ -1,0 +1,44 @@
+x-rule-engine: &rule-engine
+  build:
+    context: .
+    args:
+      SERVICE: rule-engine
+  depends_on:
+    mongo-init:
+      condition: service_completed_successfully
+    postgres:
+      condition: service_healthy
+  restart: on-failure
+
+services:
+  controller:
+    environment:
+      RABBIT_PARTITIONS: "2"
+
+  rule-engine:
+    environment:
+      RABBIT_PARTITIONS: "2"
+      RABBIT_PARTITION: "0"
+
+  rule-engine-1:
+    <<: *rule-engine
+    environment:
+      LOG_DIR: /logs
+      MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      RABBIT_URL: amqp://iot:iot@rabbitmq:5672/
+      POSTGRES_DSN: postgres://iot:iot@postgres:5432/iot?sslmode=disable
+      RABBIT_PARTITIONS: "2"
+      RABBIT_PARTITION: "1"
+    volumes:
+      - app-logs-worker-1:/logs
+
+  prometheus:
+    volumes:
+      - ./deploy/prometheus.scale.yml:/etc/prometheus/prometheus.yml:ro
+
+  logstash:
+    volumes:
+      - app-logs-worker-1:/logs/worker-1:ro
+
+volumes:
+  app-logs-worker-1:

@@ -57,11 +57,11 @@ docker compose run --build --rm simulator -devices=100 -rate=1
 
 - `cmd/` — точки входа трёх приложений.
 - `api/grpc/v1/` — контракт protobuf и сгенерированный Go-код.
-- `internal/app/` — сборка зависимостей и жизненный цикл.
+- `internal/app` — сборка зависимостей и жизненный цикл.
 - `internal/transport/` — gRPC handler и преобразование ошибок.
 - `internal/usecases/` — сервисы, валидация и вычисление правил.
-- `internal/data/repositories/` и `internal/infrastructure/brokers/` — MongoDB, PostgreSQL и RabbitMQ.
-- `internal/workers/` — фоновая отправка outbox.
+- `internal/data/repositories/` и `internal/infrastructure/brokers` — MongoDB, PostgreSQL и RabbitMQ.
+- `internal/workers` — фоновая отправка outbox.
 
 `go test ./...` проверяет граничные случаи правил и настоящий gRPC-вызов на сервере в памяти. Для изменения контракта установи `protoc`, `protoc-gen-go@v1.36.9`, `protoc-gen-go-grpc@v1.5.1` и вызови `make proto`. Описание решений и сценарий защиты находятся в [docs/report-draft.md](docs/report-draft.md).
 
@@ -70,3 +70,43 @@ docker compose run --build --rm simulator -devices=100 -rate=1
 ```sh
 IOT_TEST_MONGO_URI='mongodb://localhost:27017/?replicaSet=rs0&directConnection=true' go test ./internal/data/repositories
 ```
+
+## Два экземпляра Rule Engine
+
+По умолчанию сохраняется одна очередь `iot.readings`. Дополнительный Compose-файл запускает два экземпляра обработчика. Контроллер выбирает очередь по формуле `(device_id - 1) % N`. В каждой очереди один активный consumer, который подтверждает сообщение после записи в MongoDB. При `N = 2` устройства 41 и 42 расходятся по разным очередям, а все пакеты каждого устройства остаются в одном потоке.
+
+Если основной стенд уже запущен, дождись окончания обработки и останови его через `make down`. Запусти режим с двумя обработчиками под отдельным именем проекта, чтобы очереди и тома двух режимов были изолированы.
+
+```bash
+export COMPOSE_FILE=docker-compose.yml:docker-compose.scale.yml
+export COMPOSE_PROJECT_NAME=iot-scale
+make up
+make smoke
+```
+
+Можно использовать `make full` вместо `make up`, чтобы увидеть метрики обоих экземпляров в Grafana и логи в Kibana. Добавление экземпляров разгружает обработку правил. Контроллер и его outbox остаются в одном экземпляре.
+
+### Проверка независимости очередей
+
+На работающем стенде `iot-scale` останови обработчик устройства 42. Запусти демонстрационный поток сначала для 41, затем для 42.
+
+```bash
+docker compose stop rule-engine-1
+docker compose run --rm simulator -demo -demo-device-id=41 -rate=10
+docker compose run --rm simulator -demo -demo-device-id=42 -rate=10
+```
+
+В RabbitMQ Management дождись, пока `iot.readings.p2.1` накопит 32 готовых сообщения. У `iot.readings.p2.0` очередь должна опустеть. В Compass последние показания устройства 41 будут с `processed: true`, а у устройства 42 будут `published: true` и `processed: false`. Алерты настроены только для 42.
+
+```bash
+docker compose start rule-engine-1
+```
+
+Очередь `iot.readings.p2.1` опустеет, и для устройства 42 появятся 30 мгновенных алертов и 2 алерта за серию. Дождись этого перед новым `make smoke`. После демонстрации:
+
+```bash
+make down
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME
+```
+
+Количество очередей фиксируется на время работы стенда. Для смены количества в одном окружении надо остановить приём и обработать накопившиеся пакеты до переключения. Разбиение сохраняет порядок публикации пакетов внутри очереди. Время измерения не используется для переупорядочивания пакетов.

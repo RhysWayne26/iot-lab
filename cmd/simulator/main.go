@@ -28,12 +28,16 @@ func main() {
 func run(ctx context.Context) error {
 	devices := flag.Int("devices", 100, "number of simulated devices")
 	rate := flag.Float64("rate", 1, "messages per second per device in random mode, or per second in demo mode")
-	demo := flag.Bool("demo", false, "send a fixed sequence from device 42 and exit")
+	demo := flag.Bool("demo", false, "send a fixed sequence from one device and exit")
+	demoDeviceID := flag.Int64("demo-device-id", 42, "device ID for the fixed demo sequence")
 	target := flag.String("target", app.Env("GRPC_TARGET", "localhost:50051"), "controller address")
 	flag.Parse()
 
 	if *devices < 1 || *devices > 10000 || math.IsNaN(*rate) || *rate < 0.001 || *rate > 1000 {
 		return fmt.Errorf("devices must be in [1, 10000] and rate in [0.001, 1000]")
+	}
+	if *demo && *demoDeviceID <= 0 {
+		return fmt.Errorf("demo-device-id must be positive")
 	}
 	conn, err := grpc.NewClient(*target, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -43,7 +47,7 @@ func run(ctx context.Context) error {
 	client := telemetrypb.NewTelemetryServiceClient(conn)
 
 	if *demo {
-		return runDemo(ctx, client, time.Duration(float64(time.Second) / *rate))
+		return runDemo(ctx, client, *demoDeviceID, time.Duration(float64(time.Second) / *rate))
 	}
 	interval := time.Duration(float64(time.Second) / (*rate * float64(*devices)))
 	ticker := time.NewTicker(interval)
@@ -62,7 +66,7 @@ func run(ctx context.Context) error {
 	}
 }
 
-func runDemo(ctx context.Context, client telemetrypb.TelemetryServiceClient, interval time.Duration) error {
+func runDemo(ctx context.Context, client telemetrypb.TelemetryServiceClient, deviceID int64, interval time.Duration) error {
 	var sequence []float64
 	for _, count := range []int{9, 11, 10} {
 		if len(sequence) != 0 {
@@ -81,11 +85,11 @@ func runDemo(ctx context.Context, client telemetrypb.TelemetryServiceClient, int
 			return ctx.Err()
 		case <-ticker.C:
 		}
-		if err := send(ctx, client, 42, value); err != nil {
+		if err := send(ctx, client, deviceID, value); err != nil {
 			return err
 		}
 	}
-	slog.Info("demo packets sent", "packets", len(sequence))
+	slog.Info("demo packets sent", "device_id", deviceID, "packets", len(sequence))
 	return nil
 }
 

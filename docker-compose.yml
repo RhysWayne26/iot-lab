@@ -12,7 +12,7 @@ services:
   controller:
     <<: *app
     build:
-      context: ../../Downloads/iot-lab
+      context: .
       args:
         SERVICE: controller
     environment: *app-env
@@ -26,7 +26,7 @@ services:
   rule-engine:
     <<: *app
     build:
-      context: ../../Downloads/iot-lab
+      context: .
       args:
         SERVICE: rule-engine
     environment:
@@ -43,7 +43,7 @@ services:
     <<: *app
     profiles: [simulation]
     build:
-      context: ../../Downloads/iot-lab
+      context: .
       args:
         SERVICE: simulator
     environment:

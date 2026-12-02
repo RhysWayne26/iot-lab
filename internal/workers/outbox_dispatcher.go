@@ -15,7 +15,7 @@ type OutboxRepository interface {
 }
 
 type PacketPublisher interface {
-	Publish(ctx context.Context, packetID string) error
+	Publish(ctx context.Context, reading models.Reading) error
 }
 
 type DefaultOutboxDispatcher struct {
@@ -51,7 +51,7 @@ func (w *DefaultOutboxDispatcher) dispatch(ctx context.Context) error {
 		return fmt.Errorf("read pending outbox: %w", err)
 	}
 	for _, reading := range pending {
-		if err := w.publisher.Publish(ctx, reading.PacketID); err != nil {
+		if err := w.publisher.Publish(ctx, reading); err != nil {
 			return fmt.Errorf("publish packet %s: %w", reading.PacketID, err)
 		}
 		if err := w.repo.MarkPublished(ctx, reading.PacketID); err != nil {

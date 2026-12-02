@@ -24,6 +24,10 @@ import (
 const defaultRabbitURL = "amqp://iot:iot@localhost:5672/"
 
 func RunController(ctx context.Context) error {
+	partitions, err := rabbitPartitions()
+	if err != nil {
+		return err
+	}
 	setup, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	client, db, err := openMongo(setup)
@@ -73,7 +77,11 @@ func RunController(ctx context.Context) error {
 			if err := client.EnableConfirms(); err != nil {
 				return err
 			}
-			return workers.NewDefaultOutboxDispatcher(repo, client).Run(ctx)
+			publisher, err := brokers.NewPartitionedPublisher(client, partitions)
+			if err != nil {
+				return err
+			}
+			return workers.NewDefaultOutboxDispatcher(repo, publisher).Run(ctx)
 		})
 	})
 	return group.Wait()
