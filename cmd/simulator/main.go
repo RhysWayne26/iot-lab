@@ -67,9 +67,10 @@ func run(ctx context.Context) error {
 }
 
 func runDemo(ctx context.Context, client telemetrypb.TelemetryServiceClient, deviceID int64, interval time.Duration) error {
-	var sequence []float64
-	for _, count := range []int{9, 11, 10} {
-		if len(sequence) != 0 {
+	// Clear a partial streak left by a previous run before starting the demo.
+	sequence := []float64{5}
+	for i, count := range []int{9, 11, 10} {
+		if i > 0 {
 			sequence = append(sequence, 5)
 		}
 		for range count {

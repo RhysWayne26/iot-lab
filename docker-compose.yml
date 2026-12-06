@@ -54,11 +54,21 @@ services:
 
   mongo:
     image: mongo:8.0
-    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        touch /var/log/iot-mongo/mongod.jsonl
+        chown mongodb:mongodb /var/log/iot-mongo/mongod.jsonl
+        chmod 755 /var/log/iot-mongo
+        chmod 644 /var/log/iot-mongo/mongod.jsonl
+        exec docker-entrypoint.sh mongod --replSet rs0 --bind_ip_all \
+          --logpath /var/log/iot-mongo/mongod.jsonl --logappend
     ports:
       - "127.0.0.1:27017:27017"
     volumes:
       - mongo-data:/data/db
+      - mongo-logs:/var/log/iot-mongo
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok === 1 ? 0 : 1)"]
       interval: 3s
@@ -164,6 +174,7 @@ services:
       XPACK_MONITORING_ENABLED: "false"
     volumes:
       - app-logs:/logs:ro
+      - mongo-logs:/logs/mongo:ro
       - logstash-data:/usr/share/logstash/data
       - ./deploy/logstash/iot.conf:/usr/share/logstash/pipeline/logstash.conf:ro
     depends_on:
@@ -183,6 +194,7 @@ services:
 
 volumes:
   mongo-data:
+  mongo-logs:
   postgres-data:
   rabbit-data:
   app-logs:

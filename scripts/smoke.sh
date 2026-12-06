@@ -13,14 +13,14 @@ snapshot() {
 
 before=$(snapshot)
 set -- $before
-expected="$(( $1 + 32 )) $(( $2 + 30 )) $(( $3 + 2 ))"
+expected="$(( $1 + 33 )) $(( $2 + 30 )) $(( $3 + 2 ))"
 
 docker compose run --build --rm simulator -demo -rate=10
 
 for attempt in $(seq 1 30); do
     actual=$(snapshot)
     if [ "$actual" = "$expected" ]; then
-        printf 'OK: 32 readings, 30 instant alerts, 2 streak alerts\n'
+        printf 'OK: 33 readings, 30 instant alerts, 2 streak alerts\n'
         exit 0
     fi
     sleep 1

@@ -15,6 +15,24 @@ services:
     environment:
       RABBIT_PARTITIONS: "2"
 
+  controller-1:
+    build:
+      context: .
+      args:
+        SERVICE: controller
+    environment:
+      LOG_DIR: /logs
+      MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      OUTBOX_ENABLED: "false"
+    ports:
+      - "127.0.0.1:50052:50051"
+    volumes:
+      - app-logs-controller-1:/logs
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    restart: on-failure
+
   rule-engine:
     environment:
       RABBIT_PARTITIONS: "2"
@@ -39,6 +57,8 @@ services:
   logstash:
     volumes:
       - app-logs-worker-1:/logs/worker-1:ro
+      - app-logs-controller-1:/logs/controller-1:ro
 
 volumes:
+  app-logs-controller-1:
   app-logs-worker-1:

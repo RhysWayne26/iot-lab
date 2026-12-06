@@ -2,12 +2,16 @@ package brokers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+
+	"iot-lab/internal/models"
+	"iot-lab/internal/usecases/validators"
 )
 
 type RabbitClient struct {
@@ -47,12 +51,16 @@ func (c *RabbitClient) EnableConfirms() error {
 }
 
 // Publish is called serially by the outbox dispatcher.
-func (c *RabbitClient) Publish(ctx context.Context, queue, packetID string) error {
+func (c *RabbitClient) Publish(ctx context.Context, queue string, reading models.Reading) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	body, err := json.Marshal(reading)
+	if err != nil {
+		return fmt.Errorf("encode reading: %w", err)
+	}
 	confirmation, err := c.channel.PublishWithDeferredConfirmWithContext(ctx, "", queue, true, false, amqp.Publishing{
-		ContentType: "text/plain", DeliveryMode: amqp.Persistent, MessageId: packetID, Body: []byte(packetID),
+		ContentType: "application/json", DeliveryMode: amqp.Persistent, MessageId: reading.PacketID, Body: body,
 	})
 	if err != nil {
 		return err
@@ -87,15 +95,16 @@ func (c *RabbitClient) Consume(ctx context.Context, queue string, handle func(co
 		if ctx.Err() != nil {
 			return nil
 		}
-		if delivery.MessageId == "" || string(delivery.Body) != delivery.MessageId {
-			slog.Error("reject malformed queue message")
+		packetID, err := readingID(delivery)
+		if err != nil {
+			slog.Error("reject malformed queue message", "queue", queue, "error", err)
 			if err := delivery.Reject(false); err != nil {
 				return err
 			}
 			continue
 		}
 		processCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		err := handle(processCtx, delivery.MessageId)
+		err = handle(processCtx, packetID)
 		cancel()
 		if err != nil {
 			// Closing the connection requeues the outstanding delivery.
@@ -109,4 +118,31 @@ func (c *RabbitClient) Consume(ctx context.Context, queue string, handle func(co
 		return nil
 	}
 	return errors.New("RabbitMQ delivery channel closed")
+}
+
+// readingID accepts legacy ID-only deliveries during an upgrade.
+func readingID(delivery amqp.Delivery) (string, error) {
+	if delivery.MessageId == "" {
+		return "", errors.New("missing message ID")
+	}
+	switch delivery.ContentType {
+	case "text/plain":
+		if string(delivery.Body) == delivery.MessageId {
+			return delivery.MessageId, nil
+		}
+	case "application/json":
+		var reading models.Reading
+		if err := json.Unmarshal(delivery.Body, &reading); err != nil {
+			return "", err
+		}
+		if reading.PacketID == delivery.MessageId {
+			if err := (validators.DefaultReadingValidator{}).Validate(reading); err != nil {
+				return "", err
+			}
+			return reading.PacketID, nil
+		}
+	default:
+		return "", fmt.Errorf("unexpected content type %q", delivery.ContentType)
+	}
+	return "", errors.New("message ID does not match packet ID")
 }

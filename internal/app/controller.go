@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -24,6 +26,10 @@ import (
 const defaultRabbitURL = "amqp://iot:iot@localhost:5672/"
 
 func RunController(ctx context.Context) error {
+	outboxEnabled, err := strconv.ParseBool(Env("OUTBOX_ENABLED", "true"))
+	if err != nil {
+		return fmt.Errorf("parse OUTBOX_ENABLED: %w", err)
+	}
 	partitions, err := rabbitPartitions()
 	if err != nil {
 		return err
@@ -67,22 +73,24 @@ func RunController(ctx context.Context) error {
 		return nil
 	})
 	group.Go(func() error { return runMetrics(ctx, Env("METRICS_ADDR", ":9090")) })
-	group.Go(func() error {
-		return retryBroker(ctx, func() error {
-			client, err := brokers.NewRabbitClient(Env("RABBIT_URL", defaultRabbitURL))
-			if err != nil {
-				return err
-			}
-			defer client.Close()
-			if err := client.EnableConfirms(); err != nil {
-				return err
-			}
-			publisher, err := brokers.NewPartitionedPublisher(client, partitions)
-			if err != nil {
-				return err
-			}
-			return workers.NewDefaultOutboxDispatcher(repo, publisher).Run(ctx)
+	if outboxEnabled {
+		group.Go(func() error {
+			return retryBroker(ctx, func() error {
+				client, err := brokers.NewRabbitClient(Env("RABBIT_URL", defaultRabbitURL))
+				if err != nil {
+					return err
+				}
+				defer client.Close()
+				if err := client.EnableConfirms(); err != nil {
+					return err
+				}
+				publisher, err := brokers.NewPartitionedPublisher(client, partitions)
+				if err != nil {
+					return err
+				}
+				return workers.NewDefaultOutboxDispatcher(repo, publisher).Run(ctx)
+			})
 		})
-	})
+	}
 	return group.Wait()
 }

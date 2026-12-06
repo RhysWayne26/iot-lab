@@ -50,5 +50,5 @@ func NewPartitionedPublisher(client *RabbitClient, partitions Partitions) (*Part
 }
 
 func (p *PartitionedPublisher) Publish(ctx context.Context, reading models.Reading) error {
-	return p.client.Publish(ctx, p.partitions.queueFor(reading.DeviceID), reading.PacketID)
+	return p.client.Publish(ctx, p.partitions.queueFor(reading.DeviceID), reading)
 }

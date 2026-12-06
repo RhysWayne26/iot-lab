@@ -3,10 +3,10 @@ package models
 import "time"
 
 type Reading struct {
-	PacketID   string    `bson:"packet_id"`
-	DeviceID   int64     `bson:"device_id"`
-	A          float64   `bson:"a"`
-	ObservedAt time.Time `bson:"observed_at"`
+	PacketID   string    `bson:"packet_id" json:"packet_id"`
+	DeviceID   int64     `bson:"device_id" json:"device_id"`
+	A          float64   `bson:"a" json:"a"`
+	ObservedAt time.Time `bson:"observed_at" json:"observed_at"`
 }
 
 type Rule struct {
